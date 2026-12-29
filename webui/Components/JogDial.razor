@@ -1,0 +1,110 @@
+@inherits Live
+
+@* The round control of the classic Pronterface *@
+<svg class="dial @(P.Manual ? "" : "off")" viewBox="0 0 316 240" role="group" aria-label="Move the printer">
+    @foreach (var key in Keys)
+    {
+        <path class="@key.Kind" d="@key.Shape" role="button" aria-label="@key.Name"
+              tabindex="@(Usable(key) ? 0 : -1)" aria-disabled="@(Usable(key) ? "false" : "true")"
+              @onclick="e => Press(key, e)">
+            <title>@key.Name</title>
+        </path>
+    }
+    @((MarkupString)Labels)
+</svg>
+
+@code {
+    record Key(string Name, string Kind, string Shape, string Axis, double Distance);
+
+    const double Middle = 120;
+    static readonly double[] Rings = [19, 46, 70, 94, 116];
+    static readonly double[] Steps = [0.1, 1, 10, 100];
+    static readonly double[] Bar = [5, 30, 57, 116];
+
+    static readonly Key[] Keys = [.. MakeKeys()];
+    static readonly string Labels = MakeLabels();
+
+    static string N(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
+
+    static IEnumerable<Key> MakeKeys()
+    {
+        // A quarter of each ring for every direction, a little apart
+        foreach (var (axis, sign, dx, dy) in new[] { ("X", 1, 1, 0), ("Y", 1, 0, -1), ("X", -1, -1, 0), ("Y", -1, 0, 1) })
+            for (var ring = 0; ring < 4; ring++)
+            {
+                double inner = Rings[ring] - 3, outer = Rings[ring + 1] - 4;
+                double cx = Middle + 4 * dx, cy = Middle + 4 * dy, h = Math.Sqrt(0.5);
+                string At(double r, int side) => $"{N(cx + r * h * (dx - side * dy))} {N(cy + r * h * (dy + side * dx))}";
+                yield return new($"{axis}{(sign > 0 ? "+" : "−")}{Steps[ring]} mm", $"ring{ring}",
+                    $"M{At(inner, -1)} L{At(outer, -1)} A{N(outer)} {N(outer)} 0 0 1 {At(outer, 1)} L{At(inner, 1)} A{N(inner)} {N(inner)} 0 0 0 {At(inner, -1)}Z",
+                    axis, sign * Steps[ring]);
+            }
+        yield return new("Go to the centre of the bed", "centre",
+            $"M{Middle - 17} {Middle} a17 17 0 1 1 34 0 a17 17 0 1 1 -34 0Z", "centre", 0);
+
+        foreach (var (name, axes, kind, right, low) in new[] {
+            ("Home X", "X", "x", false, false), ("Home Z", "Z", "z", true, false),
+            ("Home Y", "Y", "y", true, true), ("Home all axes", "", "all", false, true) })
+        {
+            string C(double x, double y) => $"{N(right ? 240 - x : x)} {N(low ? 240 - y : y)}";
+            var turn = right == low ? 0 : 1;
+            yield return new(name, "corner " + kind,
+                $"M{C(2, 2)} L{C(50, 2)} L{C(50, 20)} A122 122 0 0 {turn} {C(20, 50)} L{C(2, 50)}Z", "home" + axes, 0);
+        }
+
+        foreach (var sign in new[] { 1, -1 })
+            for (var i = 0; i < 3; i++)
+            {
+                double from = Middle - sign * Bar[i], to = Middle - sign * (Bar[i + 1] - 2);
+                yield return new($"Z{(sign > 0 ? "+" : "−")}{Steps[i]} mm", $"ring{i + 1}",
+                    $"M258 {N(from)} H312 V{N(to)} H258Z", "Z", sign * Steps[i]);
+            }
+    }
+
+    static string MakeLabels()
+    {
+        var s = new System.Text.StringBuilder("<g class=\"labels\">");
+        void Arrow(double x, double y, int turn, string kind, string name) => s.Append(
+            $"<path class=\"arrow {kind}\" transform=\"translate({N(x)} {N(y)}) rotate({turn})\" d=\"M0 -17 L17 0 H9 V13 H-9 V0 H-17Z\"/><text x=\"{N(x)}\" y=\"{N(y + 5)}\">{name}</text>");
+        void Step(double x, double y, double r, string value) => s.Append(
+            $"<circle class=\"step\" cx=\"{N(x)}\" cy=\"{N(y)}\" r=\"{N(r)}\"/><text class=\"step\" x=\"{N(x)}\" y=\"{N(y + 3.5)}\">{value}</text>");
+        void House(double x, double y, string name) => s.Append(
+            $"<path class=\"house\" transform=\"translate({N(x)} {N(y)})\" d=\"M0 -8 L9 0 H6 V8 H2 V2 H-2 V8 H-6 V0 H-9Z\"/>" +
+            (name == "" ? "" : $"<text x=\"{N(x + (x < Middle ? 18 : -18))}\" y=\"{N(y + 5)}\">{name}</text>"));
+
+        Arrow(Middle, 24, 0, "y", "+Y");
+        Arrow(Middle, 216, 180, "y", "−Y");
+        Arrow(24, Middle, -90, "x", "−X");
+        Arrow(216, Middle, 90, "x", "+X");
+        Arrow(285, 24, 0, "z", "+Z");
+        Arrow(285, 216, 180, "z", "−Z");
+        for (var i = 0; i < 4; i++)
+        {
+            var r = (Rings[i] + Rings[i + 1]) / 2 * Math.Sqrt(0.5);
+            Step(Middle + r, Middle - r, 9 + i, Steps[i].ToString(CultureInfo.InvariantCulture));
+        }
+        Step(285, 102, 10, "0.1");
+        Step(285, 77, 10, "1");
+        Step(285, 52, 11, "10");
+        House(15, 16, "X");
+        House(225, 16, "Z");
+        House(225, 226, "Y");
+        House(15, 226, "");
+        s.Append($"<path class=\"aim\" d=\"M{Middle} 108 v24 M108 {Middle} h24 M{Middle - 6} {Middle} a6 6 0 1 1 12 0 a6 6 0 1 1 -12 0\"/></g>");
+        return s.ToString();
+    }
+
+    bool Usable(Key key) => P.Manual && (key.Axis != "centre" || S.Homed);
+
+    // As in the classic one, Shift doubles the distance and Ctrl halves it
+    async Task Press(Key key, MouseEventArgs e)
+    {
+        if (!Usable(key)) return;
+        if (key.Axis == "centre")
+            await P.Do("move_to", new { x = P.Settings.Bed[0] / 2, y = P.Settings.Bed[1] / 2 });
+        else if (key.Axis.StartsWith("home"))
+            await P.Do("home", new { axes = key.Axis[4..] });
+        else
+            await P.Do("jog", new { axis = key.Axis, distance = key.Distance * (e.ShiftKey ? 2 : e.CtrlKey ? 0.5 : 1) });
+    }
+}

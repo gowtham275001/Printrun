@@ -1,0 +1,67 @@
+@inherits Live
+
+<div class="veil">
+    <form class="dialog wide" role="dialog" aria-label="Settings" @onsubmit="Save">
+        <h2>Settings</h2>
+        <div class="fields">
+            <label>Printer name <input @bind="draft.Name" maxlength="24" /></label>
+            <div class="three" role="group" aria-label="Bed size">
+                <label>Bed X (mm) <input type="number" min="1" @bind="draft.Bed[0]" /></label>
+                <label>Bed Y (mm) <input type="number" min="1" @bind="draft.Bed[1]" /></label>
+                <label>Height (mm) <input type="number" min="1" @bind="draft.Bed[2]" /></label>
+            </div>
+            <div class="three" role="group" aria-label="Speeds for moving by hand">
+                <label>X/Y speed (mm/min) <input type="number" min="1" @bind="draft.Xy_feedrate" /></label>
+                <label>Z speed (mm/min) <input type="number" min="1" @bind="draft.Z_feedrate" /></label>
+                <label>Extrude (mm/min) <input type="number" min="1" @bind="draft.E_feedrate" /></label>
+            </div>
+            @foreach (var preset in draft.Presets)
+            {
+                <div class="three">
+                    <label>Preset <input @bind="preset.Name" maxlength="12" /></label>
+                    <label>Nozzle (°C) <input type="number" min="0" max="275" @bind="preset.Hotend" /></label>
+                    <label>Bed (°C) <input type="number" min="0" max="120" @bind="preset.Bed" /></label>
+                </div>
+            }
+            <div class="row">
+                <button type="button" @onclick="() => draft.Presets = [.. draft.Presets, new Preset()]">Add preset</button>
+                <button type="button" disabled="@(draft.Presets.Length == 0)" @onclick="() => draft.Presets = draft.Presets[..^1]">Remove last</button>
+            </div>
+            <label>Test file folder <input @bind="draft.Test_dir" spellcheck="false" /></label>
+        </div>
+        <div class="actions">
+            <img class="credit" src="brand/gz-studios-on-dark.svg" alt="Made by GZ Studios" height="34" />
+            <button type="button" @onclick="OnClose">Cancel</button>
+            <button class="primary">Save</button>
+        </div>
+    </form>
+</div>
+
+@code {
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    Settings draft = new();
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        var now = P.Settings;
+        draft = new()
+        {
+            Name = now.Name, Bed = [.. now.Bed], Test_dir = now.Test_dir,
+            Xy_feedrate = now.Xy_feedrate, Z_feedrate = now.Z_feedrate, E_feedrate = now.E_feedrate,
+            Presets = [.. now.Presets.Select(p => new Preset { Name = p.Name, Hotend = p.Hotend, Bed = p.Bed })],
+        };
+    }
+
+    async Task Save()
+    {
+        await P.Save(new
+        {
+            name = draft.Name, bed = draft.Bed, test_dir = draft.Test_dir, xy_feedrate = draft.Xy_feedrate,
+            z_feedrate = draft.Z_feedrate, e_feedrate = draft.E_feedrate,
+            presets = draft.Presets.Where(p => p.Name.Trim() != ""),
+        });
+        await OnClose.InvokeAsync();
+    }
+}

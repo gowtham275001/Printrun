@@ -1,0 +1,39 @@
+@inherits Live
+
+<div class="filaments">
+    @for (var i = 0; i < P.Settings.Lanes.Length; i++)
+    {
+        var lane = i;
+        var info = P.Settings.Lanes[i];
+        <fieldset @key="lane">
+            <legend>Lane @(lane + 1)@(P.Online && S.Mmu.Lane == lane ? " · in the nozzle" : "")</legend>
+            <input type="color" value="@info.Color" title="Pick any colour" aria-label="Any colour for lane @(lane + 1)"
+                   @onchange="e => P.EditLane(lane, l => l.Color = (string)e.Value!)" />
+            <div class="names">
+                <input value="@info.Name" aria-label="Name of lane @(lane + 1)" maxlength="24"
+                       @onchange="e => P.EditLane(lane, l => l.Name = (string)e.Value!)" />
+                <input value="@info.Material" aria-label="Material of lane @(lane + 1)" maxlength="10" list="materials"
+                       @onchange="e => P.EditLane(lane, l => l.Material = (string)e.Value!)" />
+            </div>
+            <div class="swatches">
+                @foreach (var (name, color) in Colors)
+                {
+                    <button style="background:@color" title="@name" aria-label="@name" aria-pressed="@(info.Color == color ? "true" : "false")"
+                            @onclick="() => P.EditLane(lane, l => l.Color = color)"></button>
+                }
+            </div>
+        </fieldset>
+    }
+    <datalist id="materials">
+        @foreach (var material in new[] { "PLA", "PETG", "ABS", "ASA", "TPU", "PVA" }) { <option value="@material"></option> }
+    </datalist>
+</div>
+
+@code {
+    static readonly (string, string)[] Colors =
+    [
+        ("White", "#f2f2f2"), ("Grey", "#8d949c"), ("Black", "#3a3d42"), ("Brown", "#7a4a2b"),
+        ("Red", "#d9302c"), ("Orange", "#ff7a1a"), ("Yellow", "#ffd02e"), ("Green", "#2fa84f"),
+        ("Teal", "#1fb5ad"), ("Blue", "#2f6bff"), ("Purple", "#8246d8"), ("Pink", "#f268a8"),
+    ];
+}

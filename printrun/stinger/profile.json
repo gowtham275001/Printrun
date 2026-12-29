@@ -1,0 +1,22 @@
+{
+  "name": "Stinger",
+  "port": "",
+  "baud": 115200,
+  "bed": [250, 250, 200],
+  "park": [10, 190],
+  "test_dir": "D:/Repo/Marlin/Marlin/pico_tests",
+  "xy_feedrate": 3000,
+  "z_feedrate": 300,
+  "e_feedrate": 150,
+  "min_extrude_temp": 170,
+  "lanes": [
+    {"name": "Lane 1", "material": "PLA", "color": "#f2f2f2"},
+    {"name": "Lane 2", "material": "PLA", "color": "#3a3d42"},
+    {"name": "Lane 3", "material": "PLA", "color": "#ff7a1a"},
+    {"name": "Lane 4", "material": "PLA", "color": "#2f6bff"}
+  ],
+  "presets": [
+    {"name": "PLA", "hotend": 205, "bed": 60},
+    {"name": "PETG", "hotend": 240, "bed": 80}
+  ]
+}

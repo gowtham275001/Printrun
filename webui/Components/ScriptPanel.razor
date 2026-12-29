@@ -1,0 +1,65 @@
+@inherits Live
+
+<div class="script">
+    <textarea value="@P.Script" @oninput="Edit" spellcheck="false" aria-label="Your G-code"
+              placeholder="G28 ; one command per line&#10;G1 X100 Y100 F3000"></textarea>
+    <div class="row">
+        <button class="primary" disabled="@(!P.Manual || P.Paused || S.Busy || Empty)" title="@Hint" @onclick="Send">Send</button>
+        <button disabled="@Empty" @onclick="Check">Check</button>
+        <button disabled="@(Empty || P.Printing || P.Paused)" title="Open it as a print, to see it in the G-code tab" @onclick="Preview">Preview</button>
+        @if (S.Queued > 0 && P.Manual)
+        {
+            <button class="danger" title="The printer finishes the moves it already has" @onclick='() => P.Do("cancel_queue")'>Cancel the rest</button>
+        }
+    </div>
+    @if (checks is not null)
+    {
+        <p class="@(Problems == 0 ? "faint" : "warning")">@(checks.Length == 0 ? "There are no commands in it." : Problems == 0 ? "No problems found." : Problems == 1 ? "1 line needs a look." : $"{Problems} lines need a look.")</p>
+        <ol class="checks">
+            @foreach (var line in checks)
+            {
+                <li class="@line.Level">
+                    <span class="faint">@line.Line</span>
+                    <span><code>@line.Text</code> @line.About
+                        @if (line.Note != "") { <em>@(line.Level == "error" ? "✕" : "⚠") @line.Note</em> }
+                    </span>
+                </li>
+            }
+        </ol>
+    }
+</div>
+
+@code {
+    [Parameter] public EventCallback OnPreview { get; set; }
+
+    CheckedLine[]? checks;
+
+    bool Empty => string.IsNullOrWhiteSpace(P.Script);
+    int Problems => checks?.Count(c => c.Level != "ok") ?? 0;
+    string Hint => !P.Online ? "Connect the printer first" : P.Printing || P.Paused ? "Wait until the print has ended" : S.Busy ? "The printer is busy" : "";
+
+    void Edit(ChangeEventArgs e)
+    {
+        P.Script = (string)e.Value!;
+        checks = null;
+    }
+
+    async Task Check() => checks = await P.CheckScript();
+
+    async Task Send()
+    {
+        await Check();
+        if (checks is not { Length: > 0 }) return;
+        var text = P.Script;
+        if (Problems > 0)
+            P.Ask("Send it anyway?", string.Join(" ", checks.Where(c => c.Level != "ok").Take(3).Select(c => $"Line {c.Line}: {c.Note}")),
+                  "Send anyway", () => P.Do("run_script", new { text }));
+        else
+            await P.Do("run_script", new { text });
+    }
+
+    async Task Preview()
+    {
+        if (await P.PreviewScript()) await OnPreview.InvokeAsync();
+    }
+}

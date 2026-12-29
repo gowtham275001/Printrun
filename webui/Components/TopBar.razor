@@ -1,0 +1,89 @@
+@inherits Live
+
+<header>
+    <img class="mark" src="brand/gz-mark-on-dark.svg" alt="GZ Studios" title="GZ Studios" width="30" height="30" />
+    <h1>Print Controller</h1>
+    <span class="faint printer-name">@P.Settings.Name</span>
+    <span class="chip @Tone"><i></i>@Status</span>
+    @if (S.Connection == "offline")
+    {
+        <select aria-label="Port" @bind="port">
+            <option value="">Choose a port</option>
+            @foreach (var item in P.Ports)
+            {
+                <option value="@item.Name">@item.Name@(item.About == "" ? "" : $" · {item.About}")</option>
+            }
+        </select>
+        <button class="quiet" title="Look for ports again" @onclick='() => P.Do("ports")'>↻</button>
+        <select aria-label="Baud rate" @bind="baud">
+            @foreach (var rate in new[] { 115200, 250000, 230400, 57600 }) { <option value="@rate">@rate</option> }
+        </select>
+        <button class="primary" disabled="@(port == "")" @onclick="Connect">Connect</button>
+        <button disabled title="Connect first">Reset</button>
+    }
+    else if (S.Connection == "halted")
+    {
+        <button class="primary" @onclick='() => P.Do("reset")'>Reset and reconnect</button>
+    }
+    else
+    {
+        <span class="faint">@S.Port</span>
+        <button @onclick="Disconnect">Disconnect</button>
+        <button title="Restart the printer's board" @onclick="Reset">Reset</button>
+    }
+    <span class="fill"></span>
+    <button class="quiet" @onclick="OnSettings">Settings</button>
+    <button class="stop" disabled="@(S.Connection is "offline" or "halted")" title="Halt the printer at once (M112). It needs a reset afterwards."
+            @onclick='() => P.Do("emergency_stop")'>Emergency stop</button>
+</header>
+
+@code {
+    [Parameter] public EventCallback OnSettings { get; set; }
+
+    string port = "";
+    int baud = 115200;
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        P.SettingsChanged += Take;
+    }
+
+    void Take() => (port, baud) = (P.Settings.Port, P.Settings.Baud);
+
+    string Status => !P.Linked ? "Server not running" : S.Connection switch
+    {
+        "connecting" => "Connecting…",
+        "halted" => "Halted",
+        "offline" => "Not connected",
+        _ when S.Mmu.Phase == "loading" => $"Loading lane {S.Mmu.Target + 1}",
+        _ when S.Mmu.Phase == "unloading" => $"Unloading lane {S.Mmu.Target + 1}",
+        _ when P.Printing => S.Job!.State == "stopping" ? "Stopping" : "Printing",
+        _ when P.Paused => "Paused",
+        _ => S.Busy ? "Working" : "Ready",
+    };
+
+    string Tone => !P.Linked || S.Connection == "halted" ? "bad" : S.Connection == "online" ? (S.Busy || P.Printing ? "active" : "good") : "";
+
+    Task Connect() => P.Do("connect", new { port, baud });
+
+    void Reset() => P.Ask("Reset the printer?",
+        (P.Printing || P.Paused ? "This ends the print, and it can't be continued. " : "")
+        + "The printer restarts with its heaters off, and needs homing again.",
+        "Reset", () => P.Do("reset"));
+
+    async Task Disconnect()
+    {
+        if (P.Printing || P.Paused)
+            P.Ask("Disconnect during a print?", "The print can't be continued, and the heaters stay on. Stop the print first to turn them off.",
+                  "Disconnect", () => P.Do("disconnect"));
+        else
+            await P.Do("disconnect");
+    }
+
+    public override void Dispose()
+    {
+        P.SettingsChanged -= Take;
+        base.Dispose();
+    }
+}

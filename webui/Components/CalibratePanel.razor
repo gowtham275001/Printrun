@@ -1,0 +1,118 @@
+@inherits Live
+
+<div class="calibrate">
+    <h3>Bed level</h3>
+    @if (S.Mesh is { Length: > 0 } mesh)
+    {
+        var values = mesh.SelectMany(r => r).OfType<double>().ToArray();
+        <table class="mesh" aria-label="Bed height in mm, back row first">
+            @foreach (var row in mesh.Reverse())
+            {
+                <tr>
+                    @foreach (var v in row) { <td style="@Shade(v, values)">@(v?.ToString("+0.000;−0.000") ?? "–")</td> }
+                </tr>
+            }
+        </table>
+        <p class="faint">Varies by @((values.Max() - values.Min()).ToString("0.000")) mm. The back of the bed is at the top.</p>
+    }
+    else { <p class="faint">No bed measurement yet.</p> }
+    <div class="row">
+        <button disabled="@(!P.Manual || S.Busy)" @onclick="Level">Measure bed</button>
+        <button aria-pressed="@(Scene.ShowMesh ? "true" : "false")" disabled="@(S.Mesh is null)" @onclick="Toggle">Show in 3D</button>
+    </div>
+
+    <h3>MMU servo</h3>
+    <div class="servo">
+        @for (var i = 0; i < S.Mmu.Angles.Length; i++)
+        {
+            var lane = i;
+            <label>Lane @(lane + 1)
+                <input type="number" min="0" max="170" value="@S.Mmu.Angles[lane]" disabled="@(!P.Manual)"
+                       @onchange="e => SetAngle(lane, e)" /></label>
+            <button disabled="@(!P.Manual)" aria-pressed="@(S.Mmu.Engaged == lane ? "true" : "false")"
+                    @onclick='() => P.Do("mmu_press", new { lane })'>Press</button>
+        }
+    </div>
+    <div class="row">
+        <button disabled="@(!CanFeed)" title="@FeedHint" @onclick='() => P.Do("mmu_feed", new { distance = -10 })'>Feed −10 mm</button>
+        <button disabled="@(!CanFeed)" title="@FeedHint" @onclick='() => P.Do("mmu_feed", new { distance = 10 })'>Feed +10 mm</button>
+        <button disabled="@(!P.Manual || S.Mmu.Settings.GetValueOrDefault("neutral", -1) < 0)" title="Go to the neutral angle, if one is set"
+                @onclick='() => P.Do("mmu_press", new { lane = (int?)null })'>Release</button>
+    </div>
+
+    <h3>MMU lengths</h3>
+    <div class="lengths">
+        @foreach (var (key, name, about) in Lengths)
+        {
+            <label title="@about"><span>@name</span>
+                <input type="number" step="any" disabled="@(!P.Manual || !S.Mmu.Settings.ContainsKey(key))"
+                       value="@S.Mmu.Settings.GetValueOrDefault(key).ToString("0.##", CultureInfo.InvariantCulture)" @onchange="e => SetLength(key, e)" /></label>
+        }
+    </div>
+    <div class="row">
+        <button disabled="@(!P.Manual)" title="Store the bed level and MMU settings in the printer (M500)" @onclick='() => P.Do("save_eeprom")'>Save to printer</button>
+    </div>
+
+    <h3>Test files</h3>
+    @if (P.Files.Tests.Length == 0) { <p class="faint">No G-code in the test folder. Choose one in Settings.</p> }
+    <ul class="tests">
+        @foreach (var name in P.Files.Tests)
+        {
+            <li><span title="@name">@name</span>
+                <button disabled="@(P.Printing || P.Paused)" @onclick='() => P.Do("open", new { folder = "tests", name })'>Open</button>
+                <button disabled="@(!P.Manual || P.Paused || S.Busy)" @onclick="() => RunTest(name)">Run</button></li>
+        }
+    </ul>
+</div>
+
+@code {
+    static readonly (string, string, string)[] Lengths =
+    [
+        ("bowden", "Tube (mm)", "From the parked tip in the MMU to the filament sensor"),
+        ("grip", "Sensor to gears (mm)", "From the sensor until the extruder gears have a firm grip"),
+        ("nozzle", "Sensor to nozzle (mm)", "From the sensor to the nozzle tip"),
+        ("park", "Parking (mm)", "From the nozzle to the tip left by the slicer's unload"),
+        ("steps", "Feeder steps/mm", "Feeder motor steps per mm of filament"),
+        ("neutral", "Neutral angle", "Servo angle that releases every lane, or −1 for none"),
+    ];
+
+    bool CanFeed => P.Manual && S.Mmu.Engaged is not null && S.Mmu.Lane is null;
+    string FeedHint => S.Mmu.Lane is not null ? "Unload the filament first" : "Press a lane first";
+
+    static string Shade(double? value, double[] all)
+    {
+        if (value is not { } v) return "";
+        var (low, high) = (all.Min(), all.Max());
+        var t = (v - (low + high) / 2) / Math.Max(0.02, (high - low) / 2);
+        var alpha = (Math.Abs(t) * 0.55).ToString("0.00", CultureInfo.InvariantCulture);
+        return $"background:rgba({(t < 0 ? "74,144,232" : "240,112,58")},{alpha})";
+    }
+
+    void Level() => P.Ask("Measure the bed?", "The printer homes, then probes the whole bed. Clear the bed and clean the nozzle first.",
+                          "Measure", () => P.Do("level"));
+
+    void Toggle()
+    {
+        Scene.ShowMesh = !Scene.ShowMesh;
+        P.Refresh();
+    }
+
+    async Task SetAngle(int lane, ChangeEventArgs e)
+    {
+        if (int.TryParse((string?)e.Value, out var angle))
+            await P.Do("mmu_configure", new { angles = new Dictionary<string, int> { [lane.ToString()] = angle } });
+    }
+
+    async Task SetLength(string key, ChangeEventArgs e)
+    {
+        if (double.TryParse((string?)e.Value, CultureInfo.InvariantCulture, out var value))
+            await P.Do("mmu_configure", new Dictionary<string, double> { [key] = value });
+    }
+
+    void RunTest(string name) => P.Ask($"Run {name}?",
+        "It starts at once, and may heat the nozzle and move filament. Make sure the nozzle is well above the bed.", "Run", async () =>
+        {
+            await P.Do("open", new { folder = "tests", name });
+            await P.Do("start");
+        });
+}

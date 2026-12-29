@@ -1,0 +1,48 @@
+@inherits Live
+@inject IJSRuntime JS
+
+<div class="console">
+    <div class="log" @ref="log" role="log" aria-label="Printer messages">
+        @foreach (var line in P.Log)
+        {
+            <div class="@line[0]">@line[1]</div>
+        }
+    </div>
+    <form @onsubmit="Send">
+        <input @bind="text" @bind:event="oninput" @onkeydown="Recall" placeholder="Send G-code" aria-label="G-code" autocomplete="off" spellcheck="false" />
+        <button disabled="@(!P.Online || text == "")">Send</button>
+    </form>
+</div>
+
+@code {
+    ElementReference log;
+    string text = "";
+    int drawn = -1;
+    readonly List<string> sent = [];
+    int recalled;
+
+    protected override async Task OnAfterRenderAsync(bool first)
+    {
+        if (drawn == P.LogVersion) return;
+        drawn = P.LogVersion;
+        await JS.InvokeVoidAsync("stinger.scrollDown", log, first);
+    }
+
+    async Task Send()
+    {
+        if (text.Trim() == "") return;
+        sent.Remove(text);
+        sent.Add(text);
+        recalled = sent.Count;
+        var command = text;
+        text = "";
+        await P.Do("send", new { text = command });
+    }
+
+    void Recall(KeyboardEventArgs e)
+    {
+        if (e.Key is not ("ArrowUp" or "ArrowDown") || sent.Count == 0) return;
+        recalled = Math.Clamp(recalled + (e.Key == "ArrowUp" ? -1 : 1), 0, sent.Count);
+        text = recalled < sent.Count ? sent[recalled] : "";
+    }
+}

@@ -1,0 +1,124 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@inject Printer P
+
+<div class="layers" @ref="root">
+    <div class="canvas"><canvas title="Scroll to zoom, drag to move. Shift and scroll to change the layer."></canvas><div data-part="space" hidden title="Drag to turn, right-drag to move, scroll to zoom. Shift and scroll to change the layer."></div></div>
+    <p class="scene-message" data-part="empty">Open a G-code file to see its layers.</p>
+    <div class="views">
+        <button data-part="flat" aria-pressed="true">2D</button>
+        <button data-part="solid" aria-pressed="false">3D</button>
+        <button data-part="print" class="apart">Fit print</button>
+        <button data-part="bed">Whole bed</button>
+        <label class="check"><input type="checkbox" data-part="travel" /> Travel moves</label>
+        <label class="check" hidden><input type="checkbox" data-part="spin" /> Spin</label>
+        <span class="break"></span>
+        <button data-part="auto" aria-pressed="true" title="Follow the printer">Auto</button>
+        <button data-part="play" aria-pressed="false" title="Run through the print by itself">Play</button>
+        <button data-part="manual" aria-pressed="false" title="Stay on the layer you pick">Manual</button>
+        <span data-part="player" class="row" hidden>
+            <button data-part="pause" class="apart" aria-label="Pause">❚❚</button>
+            <select data-part="how" aria-label="Play by">
+                <option value="layers">Layer by layer</option>
+                <option value="moves">Move by move</option>
+            </select>
+            <select data-part="speed" aria-label="Speed">
+                <option value="0.25">¼×</option>
+                <option value="0.5">½×</option>
+                <option value="1" selected>1×</option>
+                <option value="2">2×</option>
+                <option value="5">5×</option>
+                <option value="20">20×</option>
+            </select>
+        </span>
+        <span data-part="looks" class="row" hidden>
+            <select data-part="which" class="apart" aria-label="What to show">
+                <option value="all">Printed + all to come</option>
+                <option value="rest">Printed + rest of this layer</option>
+                <option value="printed">Printed only</option>
+                <option value="layer">This layer only</option>
+                <option value="future">Still to come only</option>
+            </select>
+            <select data-part="paint" aria-label="Colour by">
+                <option value="filament">Filament colours</option>
+                <option value="height">Colour by height</option>
+            </select>
+        </span>
+    </div>
+    <div data-part="controls" hidden>
+        <div class="layer-slider">
+            <button data-part="up" aria-label="Next layer">▲</button>
+            <input type="range" data-part="slider" min="0" max="0" value="0" aria-label="Layer" />
+            <button data-part="down" aria-label="Previous layer">▼</button>
+        </div>
+        <div class="layer-name">
+            <output data-part="layer"></output>
+            <span class="legend" data-part="legend" hidden><i></i>Printed <i class="light"></i>Still to print</span>
+        </div>
+    </div>
+    <span class="pointer" data-part="pointer"></span>
+</div>
+
+@code {
+    [Parameter] public bool Active { get; set; }
+
+    ElementReference root;
+    IJSObjectReference? view;
+    string sent = "";
+
+    // gcode.js looks after these elements
+    protected override bool ShouldRender() => false;
+
+    protected override void OnInitialized()
+    {
+        P.Changed += PushState;
+        P.SettingsChanged += PushSettings;
+        P.JobChanged += PushJob;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (view is null) return;
+        PushState();
+        await view.InvokeVoidAsync("setActive", Active);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool first)
+    {
+        if (!first) return;
+        var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/gcode.js");
+        await module.InvokeVoidAsync("create", root);
+        view = module;
+        PushSettings();
+        PushJob();
+        PushState();
+        await module.InvokeVoidAsync("setActive", Active);
+    }
+
+    async void PushState()
+    {
+        if (view is null || !Active || P.StateText.Length == 0 || ReferenceEquals(sent, P.StateText)) return;
+        sent = P.StateText;
+        await view.InvokeVoidAsync("setStateText", sent);
+    }
+
+    async void PushSettings()
+    {
+        if (view is null || P.Settings.Lanes.Length == 0) return;
+        await view.InvokeVoidAsync("setLanes", (object)P.Settings.Lanes.Select(l => l.Color).ToArray());
+        await view.InvokeVoidAsync("setBed", P.Settings.Bed);
+    }
+
+    async void PushJob()
+    {
+        if (view is not null) await view.InvokeVoidAsync("loadPath", P.JobId);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        P.Changed -= PushState;
+        P.SettingsChanged -= PushSettings;
+        P.JobChanged -= PushJob;
+        if (view is not null) await view.InvokeVoidAsync("dispose");
+    }
+}

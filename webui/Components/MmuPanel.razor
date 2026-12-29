@@ -1,0 +1,60 @@
+@inherits Live
+
+<section class="panel mmu">
+    <h2>Pico MMU
+        <span class="chip @(S.Mmu.Sensor == true ? "good" : "")" title="Filament sensor at the extruder">
+            <i></i>@(!P.Online || S.Mmu.Sensor is null ? "Sensor unknown" : S.Mmu.Sensor == true ? "Filament at extruder" : "Extruder empty")</span>
+    </h2>
+    @if (P.Manual && S.Mmu is { Lane: null, Sensor: true, Phase: "idle" })
+    {
+        <div class="notice">
+            <p>There's filament in the extruder, but the printer doesn't know from which lane. Which one is it?</p>
+            <div class="row">
+                @for (var i = 0; i < P.Settings.Lanes.Length; i++)
+                {
+                    var lane = i;
+                    <button @onclick='() => P.Do("mmu_mark", new { lane })'>Lane @(lane + 1)</button>
+                }
+            </div>
+        </div>
+    }
+    <ul class="lanes">
+        @for (var i = 0; i < P.Settings.Lanes.Length; i++)
+        {
+            var lane = i;
+            var info = P.Settings.Lanes[i];
+            var loaded = P.Online && S.Mmu.Lane == lane;
+            <li class="@(loaded ? "loaded" : "") @(Active(lane) ? "moving" : "")" @key="lane">
+                <input type="color" value="@info.Color" title="Change the colour" aria-label="Colour of lane @(lane + 1)"
+                       @onchange="e => P.EditLane(lane, l => l.Color = (string)e.Value!)" />
+                <span class="lane-text">
+                    <input class="plain" value="@info.Name" aria-label="Name of lane @(lane + 1)" maxlength="24"
+                           @onchange="e => P.EditLane(lane, l => l.Name = (string)e.Value!)" />
+                    <span class="faint">
+                        <input class="plain material" value="@info.Material" aria-label="Material of lane @(lane + 1)" maxlength="10"
+                               @onchange="e => P.EditLane(lane, l => l.Material = (string)e.Value!)" />@Describe(lane)
+                    </span>
+                </span>
+                @if (loaded)
+                {
+                    <button disabled="@(!CanChange)" title="@Hint" @onclick='() => P.Do("mmu_unload")'>Unload</button>
+                }
+                else
+                {
+                    <button disabled="@(!CanChange)" title="@Hint" @onclick='() => P.Do("mmu_load", new { lane })'>Load</button>
+                }
+            </li>
+        }
+    </ul>
+    @if (P.Manual && !P.Hot) { <p class="faint">Heat the nozzle to at least @P.Settings.Min_extrude_temp° to load or unload.</p> }
+</section>
+
+@code {
+    bool CanChange => P.Manual && P.Hot && !S.Busy;
+    string Hint => P.Hot ? "" : "The nozzle is too cold";
+    bool Active(int lane) => S.Mmu.Target == lane && S.Mmu.Phase != "idle";
+
+    string Describe(int lane) => !P.Online ? "" : Active(lane)
+        ? S.Mmu.Phase switch { "loading" => "Loading…", "unloading" => "Unloading…", _ => S.Mmu.Message ?? "Stuck" }
+        : S.Mmu.Lane == lane ? "In the nozzle" : S.Mmu.Known && S.Mmu.Lane is null && S.Mmu.Sensor == true ? "" : "Parked";
+}

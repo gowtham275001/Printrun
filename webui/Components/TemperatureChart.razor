@@ -1,0 +1,100 @@
+@inherits Live
+@inject IJSRuntime JS
+
+<figure class="chart">
+    <svg viewBox="0 0 @W @H" preserveAspectRatio="none" aria-hidden="true">
+        @foreach (var level in levels)
+        {
+            <line class="grid" x1="0" x2="@W" y1="@F(Y(level))" y2="@F(Y(level))" />
+        }
+        @foreach (var (css, now, aim) in new[] { ("hotend", 1, 2), ("bed", 3, 4) })
+        {
+            <polyline class="@css aim" points="@lines[aim]" />
+            <polyline class="@css" points="@lines[now]" />
+        }
+        @if (Hovered is { } p)
+        {
+            <line class="cursor" x1="@F(X(p[0]))" x2="@F(X(p[0]))" y1="0" y2="@H" />
+        }
+    </svg>
+    @foreach (var level in levels)
+    {
+        <span class="tick" style="top:calc(var(--plot) * @F(Y(level) / H))">@level°</span>
+    }
+    <div class="hit" @ref="hit" @onpointermove="Hover" @onpointerleave="() => hover = null"></div>
+    @if (Hovered is { } at)
+    {
+        var x = X(at[0]) / W;
+        <div class="tip" style="@(x > 0.5 ? $"right:{F((1 - x) * 100 + 2)}%" : $"left:{F(x * 100 + 2)}%")">
+            <b>@Ago(at[0])</b>
+            <span class="key hotend"><i></i>Nozzle @at[1].ToString("0.0")° of @at[2].ToString("0")°</span>
+            <span class="key bed"><i></i>Bed @at[3].ToString("0.0")° of @at[4].ToString("0")°</span>
+        </div>
+    }
+    <figcaption>
+        <span>@(data.Count == 0 ? "No readings yet" : "Last 10 minutes")</span>
+        <span>Dashed: target</span>
+    </figcaption>
+</figure>
+
+@code {
+    const double W = 320, H = 110, Span = 600;
+
+    ElementReference hit;
+    double? hover;
+
+    // Worked out once per reading. The state changes ten times a second,
+    // and there are hundreds of points.
+    int prepared = -1;
+    double? drawnHover;
+    double end, top = 100;
+    List<double[]> data = [];
+    int[] levels = [];
+    readonly string[] lines = ["", "", "", "", ""];
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        Prepare();
+    }
+
+    protected override bool ShouldRender()
+    {
+        if (prepared == P.HistoryVersion && drawnHover == hover) return false;
+        drawnHover = hover;
+        Prepare();
+        return true;
+    }
+
+    void Prepare()
+    {
+        if (prepared == P.HistoryVersion) return;
+        prepared = P.HistoryVersion;
+        end = P.History.Count > 0 ? P.History[^1][0] : 0;
+        data = P.History.Where(p => p[0] >= end - Span).ToList();
+        var highest = 0.0;
+        foreach (var p in data)
+            for (var i = 1; i <= 4; i++) highest = Math.Max(highest, p[i]);
+        top = Math.Max(100, Math.Ceiling((highest + 10) / 50) * 50);
+        levels = Enumerable.Range(1, 8).Select(i => i * (top > 200 ? 100 : 50)).Where(v => v < top).ToArray();
+        for (var column = 1; column <= 4; column++) lines[column] = Points(column, column % 2 == 0);
+    }
+
+    static string F(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
+    double X(double time) => W * (1 - (end - time) / Span);
+    double Y(double t) => H - 2 - Math.Clamp(t / top, 0, 1) * (H - 4);
+
+    string Points(int column, bool onlyOn) => string.Join(" ",
+        data.Where(p => !onlyOn || p[column] > 0).Select(p => $"{F(X(p[0]))},{F(Y(p[column]))}"));
+
+    double[]? Hovered => hover is { } h && data.Count > 0
+        ? data.MinBy(p => Math.Abs(X(p[0]) / W - h)) : null;
+
+    string Ago(double time) => end - time < 2 ? "Now" : Printer.Time(end - time) + " ago";
+
+    async Task Hover(PointerEventArgs e)
+    {
+        var width = await JS.InvokeAsync<double>("stinger.width", hit);
+        hover = e.OffsetX / Math.Max(1, width);
+    }
+}

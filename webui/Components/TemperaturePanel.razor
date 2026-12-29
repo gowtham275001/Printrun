@@ -1,0 +1,62 @@
+@inherits Live
+
+<section class="panel">
+    <h2>Temperature</h2>
+    <div class="heaters">
+        @foreach (var (id, name, now) in new[] { ("hotend", "Nozzle", S.Temps.Hotend), ("bed", "Bed", S.Temps.Bed) })
+        {
+            <div class="heater @id">
+                <span class="key"><i></i>@name</span>
+                <output>@(P.Online ? now[0].ToString("0") : "–")<small>°</small></output>
+                <form @onsubmit="() => Heat(id)">
+                    <input type="number" min="0" max="@(id == "hotend" ? 275 : 120)" aria-label="@name target"
+                           placeholder="@(now[1] > 0 ? now[1].ToString("0") : "Off")" @bind="target[id]" />
+                    <button disabled="@(!P.Online)">Set</button>
+                    <button type="button" disabled="@(!P.Online)" aria-label="Turn off the @name.ToLower()" title="Turn off the @name.ToLower()" @onclick="() => Off(id)">Off</button>
+                </form>
+            </div>
+        }
+    </div>
+    <div class="row">
+        @foreach (var preset in P.Settings.Presets)
+        {
+            <button disabled="@(!P.Online)" title="@preset.Hotend° nozzle, @preset.Bed° bed" @onclick="() => Both(preset.Hotend, preset.Bed)">@preset.Name</button>
+        }
+        <button disabled="@(!P.Online)" @onclick="() => Both(0, 0)">Cool down</button>
+    </div>
+    <TemperatureChart />
+    <div class="tuning">
+        @foreach (var (what, name, value, max) in new[] { ("fan", "Fan", S.Fan / 2.55, 100), ("speed", "Speed", S.Speed, 200), ("flow", "Flow", S.Flow, 150) })
+        {
+            <label>
+                <span>@name</span>
+                <input type="range" min="@(what == "fan" ? 0 : 50)" max="@max" step="5" disabled="@(!P.Online)"
+                       value="@value.ToString("0")" @onchange='e => P.Do("tune", new { what, percent = e.Value })' />
+                <output>@value.ToString("0")%</output>
+            </label>
+        }
+    </div>
+</section>
+
+@code {
+    readonly Dictionary<string, double?> target = new() { ["hotend"] = null, ["bed"] = null };
+
+    async Task Heat(string heater)
+    {
+        if (target[heater] is not { } value) return;
+        await P.Do("heat", new { heater, target = value });
+        target[heater] = null;
+    }
+
+    async Task Off(string heater)
+    {
+        target[heater] = null;
+        await P.Do("heat", new { heater, target = 0 });
+    }
+
+    async Task Both(double hotend, double bed)
+    {
+        await P.Do("heat", new { heater = "hotend", target = hotend });
+        await P.Do("heat", new { heater = "bed", target = bed });
+    }
+}

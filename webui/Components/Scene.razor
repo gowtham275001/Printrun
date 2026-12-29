@@ -1,0 +1,115 @@
+@inherits Live
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+<div class="scene">
+    <div class="canvas" @ref="host"></div>
+    @if (message is not null) { <p class="scene-message">@message</p> }
+    <div class="views" role="group" aria-label="Camera">
+        @foreach (var (id, name) in Views)
+        {
+            <button aria-pressed="@(view == id ? "true" : "false")" @onclick="() => Look(id)">@name</button>
+        }
+        <button class="apart" aria-pressed="@(ghosts ? "true" : "false")" title="Show what is still to be printed" @onclick="ToggleGhosts">Ghost</button>
+    </div>
+    <dl class="readout" title="@(S.PositionKnown ? "Last position sent. The printer may be a few moves behind." : "Position unknown until the printer is homed")">
+        @for (var i = 0; i < 3; i++)
+        {
+            <dt>@("XYZ"[i])</dt><dd>@(S.PositionKnown ? S.Position[i].ToString("0.00") : "–")</dd>
+        }
+        @if (P.Online && !S.Homed) { <dd class="warn">Not homed</dd> }
+    </dl>
+</div>
+
+@code {
+    static readonly (string, string)[] Views = [("printer", "Printer"), ("bed", "Bed"), ("nozzle", "Follow nozzle"), ("mmu", "MMU")];
+
+    public static bool ShowMesh;
+
+    [Parameter] public bool Active { get; set; } = true;
+
+    ElementReference host;
+    IJSObjectReference? viewer;
+    string view = "printer";
+    bool ghosts = true;
+    string? message = "Loading the printer model…";
+    string sent = "";
+    string mesh = "";
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        P.SettingsChanged += PushSettings;
+        P.JobChanged += PushJob;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool first)
+    {
+        if (first)
+        {
+            try
+            {
+                var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/viewer.js");
+                await module.InvokeVoidAsync("create", host);
+                viewer = module;
+                await module.InvokeVoidAsync("setActive", Active);
+                message = null;
+                PushSettings();
+                PushJob();
+            }
+            catch (JSException e) { message = "The 3D view can't start: " + e.Message.Split('\n')[0]; }
+            StateHasChanged();
+        }
+        else if (viewer is not null)
+        {
+            if (!ReferenceEquals(sent, P.StateText))
+            {
+                sent = P.StateText;
+                await viewer.InvokeVoidAsync("setStateText", sent);
+            }
+            var key = $"{ShowMesh}{string.Join(",", S.Mesh?.SelectMany(r => r) ?? [])}";
+            if (key != mesh)
+            {
+                mesh = key;
+                await viewer.InvokeVoidAsync("setMesh", S.Mesh, ShowMesh);
+            }
+        }
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (viewer is not null) await viewer.InvokeVoidAsync("setActive", Active);
+    }
+
+    async Task ToggleGhosts()
+    {
+        ghosts = !ghosts;
+        if (viewer is not null) await viewer.InvokeVoidAsync("setGhosts", ghosts);
+    }
+
+    async Task Look(string id)
+    {
+        view = id;
+        if (viewer is not null) await viewer.InvokeVoidAsync("setView", id);
+    }
+
+    async void PushSettings()
+    {
+        if (viewer is null || P.Settings.Lanes.Length == 0) return;
+        await viewer.InvokeVoidAsync("setLanes", (object)P.Settings.Lanes.Select(l => l.Color).ToArray());
+        await viewer.InvokeVoidAsync("setBed", P.Settings.Bed);
+    }
+
+    async void PushJob()
+    {
+        if (viewer is not null) await viewer.InvokeVoidAsync("loadPath", P.JobId);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        P.SettingsChanged -= PushSettings;
+        P.JobChanged -= PushJob;
+        base.Dispose();
+        if (viewer is not null) await viewer.InvokeVoidAsync("dispose");
+    }
+}

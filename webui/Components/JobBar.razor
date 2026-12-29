@@ -1,0 +1,102 @@
+@inherits Live
+@inject IJSRuntime JS
+
+<div class="job">
+    @if (P.Loading is not null)
+    {
+        <div class="job-text"><strong>Reading @P.Loading…</strong></div>
+    }
+    else if (S.Job is { } job)
+    {
+        <div class="job-text">
+            <strong title="@job.Name">@job.Name</strong>
+            <span class="faint">@Summary(job)</span>
+            <span class="lane-dots">
+                @foreach (var lane in job.Lanes.Where(l => l < P.Settings.Lanes.Length))
+                {
+                    <i style="background:@P.Settings.Lanes[lane].Color" title="Uses lane @(lane + 1): @P.Settings.Lanes[lane].Name"></i>
+                }
+            </span>
+        </div>
+        @if (P.Printing || P.Paused)
+        {
+            <progress max="1" value="@F(job.Progress)">@F(job.Progress * 100)%</progress>
+        }
+        @foreach (var warning in job.Warnings) { <p class="warning">⚠ @warning</p> }
+    }
+    else
+    {
+        <div class="job-text"><strong>No print loaded</strong><span class="faint">Open a G-code file, or drop one here.</span></div>
+    }
+    <div class="job-actions">
+        @if (P.Printing)
+        {
+            <button disabled="@(S.Job!.State == "stopping")" @onclick='() => P.Do("pause")'>Pause</button>
+            <button class="danger" disabled="@(S.Job!.State == "stopping")" @onclick="Stop">Stop print</button>
+        }
+        else if (P.Paused)
+        {
+            <button class="primary" disabled="@S.Busy" @onclick='() => P.Do("resume")'>Resume</button>
+            <button class="danger" @onclick="Stop">Stop print</button>
+        }
+        else
+        {
+            <button class="primary" disabled="@(S.Job is null || !P.Online || S.Busy)" @onclick="Start">Print</button>
+            <button @onclick="Open">Open file</button>
+            @if (P.Files.Recent.Length > 0)
+            {
+                <select aria-label="Recent files" value="" @onchange="OpenRecent">
+                    <option value="">Recent…</option>
+                    @foreach (var name in P.Files.Recent) { <option value="@name">@name</option> }
+                </select>
+            }
+        }
+    </div>
+</div>
+
+@code {
+    static string F(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
+
+    string Summary(Job job)
+    {
+        var parts = new List<string>();
+        if (P.Printing || P.Paused)
+        {
+            parts.Add($"{job.Progress * 100:0}%");
+            parts.Add($"layer {job.Layer + 1} of {job.Layers}");
+            parts.Add($"{Printer.Time(job.Remaining)} left");
+            parts.Add($"{Printer.Time(job.Elapsed)} so far");
+        }
+        else
+        {
+            if (job.State == "done") parts.Add($"Finished in {Printer.Time(job.Elapsed)}");
+            if (job.State == "stopped") parts.Add("Stopped");
+            parts.Add($"about {Printer.Time(job.Remaining)}");
+            parts.Add($"{job.Layers} layers");
+            if (job.Filament > 0) parts.Add($"{job.Filament / 1000:0.0} m of filament");
+        }
+        return string.Join(" · ", parts);
+    }
+
+    async Task Start()
+    {
+        if (S.Job!.Warnings.Length > 0)
+            P.Ask("Print it anyway?", string.Join(" ", S.Job.Warnings), "Print anyway", () => P.Do("start"));
+        else
+            await P.Do("start");
+    }
+
+    void Stop() => P.Ask("Stop this print?", "It can't be continued afterwards. The heaters and fan turn off, and the nozzle lifts 5 mm.",
+                         "Stop print", () => P.Do("stop"));
+
+    async Task Open()
+    {
+        var error = await JS.InvokeAsync<string?>("stinger.pickFile");
+        if (error is not null) P.Say(error);
+    }
+
+    async Task OpenRecent(ChangeEventArgs e)
+    {
+        if (e.Value is string { Length: > 0 } name) await P.Do("open", new { folder = "recent", name });
+    }
+}

@@ -1,0 +1,38 @@
+@inherits Live
+
+<section class="panel">
+    <h2>Move</h2>
+    <JogDial />
+    <div class="feed">
+        <label class="unit">Length <input type="number" min="0.1" max="100" step="any" @bind="length" />mm</label>
+        <label class="unit">Speed <input type="number" min="1" max="6000" step="any" @bind:get="P.Settings.E_feedrate" @bind:set="SetSpeed" />mm/min</label>
+        <button disabled="@(!P.Manual || !P.Hot)" title="@Extruding" @onclick="() => Extrude(-1)">Retract</button>
+        <button disabled="@(!P.Manual || !P.Hot)" title="@Extruding" @onclick="() => Extrude(1)">Extrude</button>
+    </div>
+    <div class="feed">
+        <button disabled="@(!P.Manual || !S.Homed)" title="Raise the nozzle and bring the bed forward" @onclick="Present">Present bed</button>
+        <button disabled="@(!P.Manual)" @onclick='() => P.Do("motors_off")'>Motors off</button>
+    </div>
+</section>
+
+@code {
+    double length = 5;
+
+    string Extruding => P.Hot ? "" : $"Heat the nozzle to at least {P.Settings.Min_extrude_temp}° first";
+
+    // Kept as the setting, so it's the same next time
+    async Task SetSpeed(double speed)
+    {
+        P.Settings.E_feedrate = Math.Clamp(speed, 1, 6000);
+        await P.Save(new { e_feedrate = P.Settings.E_feedrate });
+    }
+
+    Task Extrude(int sign) => P.Do("extrude", new { length = sign * length, speed = P.Settings.E_feedrate });
+
+    Task Present() => P.Do("move_to", new
+    {
+        x = P.Settings.Park[0],
+        y = P.Settings.Bed[1],
+        z = Math.Min(P.Settings.Bed[2], Math.Max(S.Position[2], 50)),
+    });
+}

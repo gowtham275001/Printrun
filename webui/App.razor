@@ -1,0 +1,102 @@
+@inherits Live
+
+<div class="app">
+    <TopBar OnSettings="() => settings = true" />
+    <main>
+        <section class="stage">
+            <nav role="tablist">
+                @foreach (var name in new[] { "3D view", "G-code" })
+                {
+                    <button role="tab" aria-selected="@(stage == name ? "true" : "false")" @onclick="() => stage = name">@name</button>
+                }
+            </nav>
+            <div class="pane @(stage == "3D view" ? "" : "away")"><Scene Active="@(stage == "3D view")" /></div>
+            <div class="pane @(stage == "G-code" ? "" : "away")"><GcodeView Active="@(stage == "G-code")" /></div>
+            <JobBar />
+        </section>
+        <aside>
+            <div class="column">
+                <TemperaturePanel />
+                <MovePanel />
+            </div>
+            <div class="column">
+                <MmuPanel />
+                <section class="panel tabs">
+                    <nav role="tablist">
+                        @foreach (var name in new[] { "Console", "Custom G-code", "Filament", "Calibrate" })
+                        {
+                            <button role="tab" aria-selected="@(tab == name ? "true" : "false")" @onclick="() => tab = name">@name</button>
+                        }
+                    </nav>
+                    @switch (tab)
+                    {
+                        case "Console": <ConsolePanel /> break;
+                        case "Custom G-code": <ScriptPanel OnPreview="@(() => stage = "G-code")" /> break;
+                        case "Filament": <FilamentPanel /> break;
+                        default: <CalibratePanel /> break;
+                    }
+                </section>
+            </div>
+        </aside>
+    </main>
+</div>
+
+<div class="alerts" role="status">
+    @foreach (var alert in P.Alerts.ToArray())
+    {
+        <div class="alert @alert.Level" @key="alert.Id">
+            <span>@alert.Text</span>
+            <button class="quiet" aria-label="Dismiss" @onclick="() => P.Dismiss(alert)">✕</button>
+        </div>
+    }
+</div>
+
+@if (S.Prompt is { } prompt)
+{
+    <div class="veil">
+        <div class="dialog urgent" role="alertdialog" aria-label="The printer needs you">
+            <h2>The printer needs you</h2>
+            <p class="lead">@prompt.Text@(S.Mmu.Phase == "error" && S.Mmu.Target is { } lane ? $" on lane {lane + 1}" : "")</p>
+            @if (S.Mmu.Phase == "error")
+            {
+                <p>Clear the filament path by hand first. The MMU tries again when you continue.</p>
+            }
+            <div class="actions">
+                @for (var i = 0; i < prompt.Buttons.Length; i++)
+                {
+                    var button = i;
+                    <button class="primary" @onclick='() => P.Do("answer", new { button })'>@prompt.Buttons[i]</button>
+                }
+            </div>
+        </div>
+    </div>
+}
+else if (P.Question is { } question)
+{
+    <div class="veil" @onclick="() => P.Answer(false)">
+        <div class="dialog" role="dialog" aria-label="@question.Title" @onclick:stopPropagation>
+            <h2>@question.Title</h2>
+            <p>@question.Text</p>
+            <div class="actions">
+                <button @onclick="() => P.Answer(false)">Cancel</button>
+                <button class="primary" @onclick="() => P.Answer(true)">@question.Button</button>
+            </div>
+        </div>
+    </div>
+}
+else if (settings)
+{
+    <SettingsDialog OnClose="() => settings = false" />
+}
+
+@code {
+    string stage = "3D view";
+    string tab = "Console";
+    bool settings;
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        _ = P.Run();
+    }
+}
